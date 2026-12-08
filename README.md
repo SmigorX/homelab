@@ -22,6 +22,14 @@ An app installed from a chart has `values.yaml` (overrides only; the chart's
 own values file is the reference) and, for whatever the chart does not
 provide, `manifests/`. A hand-written app has only `manifests/`.
 
+**Stopping a workload for maintenance takes two steps, in this order.** Every
+Application object is itself synced by `app-of-apps` with `selfHeal`, so
+clearing `syncPolicy.automated` on one app is undone within about a second, and
+`replicas: 0` then comes straight back from Git. Clear `automated` on
+`app-of-apps` first, then on the app being worked on, and restore them in the
+reverse order. While `app-of-apps` is paused *nothing* in the cluster syncs, so
+keep the window short.
+
 ## Conventions
 
 **Secrets live in Vault, never in Git.** Each app's
@@ -52,6 +60,11 @@ directory. Do not put Argo CD sync waves between a PVC and its consumer:
 `WaitForFirstConsumer` deadlocks the sync (see
 [home-automation/README.md](home-automation/README.md)).
 
+Paperless is the one workload whose own data is on none of these classes: it is
+a static PV over NFS from this node, which is what lets its pod run on either
+node. Its PostgreSQL is still `local-path-core`. See
+[paperless/README.md](paperless/README.md#runs-on-either-node).
+
 **Pinned to `fedora-server`, for now.** Every pod that mounts a
 `local-path-*` claim, and every chart value or CloudNativePG `Cluster` that
 creates one, sets `nodeSelector: kubernetes.io/hostname: fedora-server`
@@ -63,9 +76,15 @@ consumer of either class needs the same selector. Forgetting it does not go
 unnoticed: the provisioner's `nodePathMap` lists only `fedora-server`, so a
 claim whose pod lands anywhere else stays `Pending` with a provisioning error.
 The static `hostPath` PVs (arr-stack, Immich's library) and samba's `hostPath`
-mount have no `nodeAffinity` at all and rely on the same selector alone. The one
-exception is Jellyfin, on `fedora-server-2` for its iGPU, with media over NFS
-from this node; see [arr-stack/README.md](arr-stack/README.md#jellyfin-runs-on-fedora-server-2).
+mount have no `nodeAffinity` at all and rely on the same selector alone. Two
+workloads sit outside all of this. Jellyfin is on `fedora-server-2` for its
+iGPU, with media over NFS from this node; see
+[arr-stack/README.md](arr-stack/README.md#jellyfin-runs-on-fedora-server-2).
+Paperless is on no node in particular: its whole volume is a static PV over NFS
+from this node, and an `nfs:` PV carries no `nodeAffinity`, so it merely
+*prefers* `fedora-server-2` and can fall back to this one. It is the first
+workload here to make good on the "for now" above; see
+[paperless/README.md](paperless/README.md#runs-on-either-node).
 
 **HTTP** goes through Traefik at `<app>.k8s.internal.smigorx.eu` (a wildcard
 DNS record; Joplin alone is on `joplin.internal.smigorx.eu`), with a
@@ -93,7 +112,8 @@ hangs; see [monitoring/README.md](monitoring/README.md#the-resource-budget).
 **Pinned pods share a node.** `ReadWriteOnce` volumes are shared between pods
 freely, since RWO binds to a node, not a pod. That also means RWO does not stop a rolling update
 from running two copies against the same data, so apps with state on a volume
-use `strategy: Recreate`. Paperless is the one exception that still rolls.
+use `strategy: Recreate`. Nothing pinned still rolls: Paperless was the last
+exception, until it stopped being pinned at all.
 
 **Monitoring and logs** are in [monitoring/README.md](monitoring/README.md):
 metrics, dashboards, alerts to Discord, and 30 days of pod and host logs.
@@ -116,7 +136,7 @@ to the other node's address alone:
 | `7946/tcp` + `/udp` | both | MetalLB speakers' memberlist | split brain: both speakers announce every `externalTrafficPolicy: Cluster` address, LAN clients flip between the two MACs, and the speakers rewrite each other's `ServiceL2Status` in a loop fast enough to stall the API server |
 | `10250/tcp` | both | kubelet, scraped by vmagent | the other node's kubelet metrics go missing |
 | `9100/tcp` | both | node-exporter, scraped by vmagent from whichever node it runs on | that node's host metrics go missing |
-| `2049/tcp` | server | NFS, Jellyfin's media ([arr-stack/README.md](arr-stack/README.md#jellyfin-runs-on-fedora-server-2)) | the Jellyfin pod waits in `ContainerCreating` |
+| `2049/tcp` | server | NFS: Jellyfin's media ([arr-stack/README.md](arr-stack/README.md#jellyfin-runs-on-fedora-server-2)) and the whole of Paperless's volume ([paperless/README.md](paperless/README.md#runs-on-either-node)) | the Jellyfin or Paperless pod waits in `ContainerCreating` |
 
 The pod and Service ranges, `10.42.0.0/16` and `10.43.0.0/16`, are in each
 host's `trusted` zone. On `fedora-server`, each rule looks like this, with the

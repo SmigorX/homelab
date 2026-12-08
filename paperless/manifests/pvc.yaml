@@ -1,3 +1,6 @@
+# Binds to the static PersistentVolume in pv.yaml. storageClassName is the empty
+# string and volumeName is explicit, so this claim can only ever bind to that one
+# volume and never triggers dynamic provisioning.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -6,7 +9,8 @@ metadata:
 spec:
   accessModes:
     - ReadWriteOnce
-  storageClassName: local-path-core
+  storageClassName: ""
+  volumeName: paperless-data
   resources:
     requests:
       storage: 50Gi

@@ -1,0 +1,67 @@
+# Paperless's whole volume - media/, data/, consume/ and export/ - over NFS from
+# fedora-server, which is what lets the pod run on either node.
+#
+# Everything here is one volume rather than Jellyfin's split, because the parts
+# that would justify splitting are too small to matter: the Whoosh index is
+# 332K over 13 documents, and the only thing on it that cannot be regenerated
+# from the database is media/ (7.6M). A local PV for data/ would have bought a
+# faster index at the price of nodeAffinity pinning the pod to one node, which
+# is the thing this change exists to remove.
+#
+# The documents still live on md0, the HDD mirror, no matter where the pod runs.
+# fedora-server-2's disk is not in the RAID (see
+# arr-stack/manifests/jellyfin/pv.yaml) and there are no backups yet.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: paperless-data
+spec:
+  # Nominal, as for arr-stack-data: NFS enforces no quota. It only has to be
+  # >= the PVC's request for the two to bind. The tree is ~30M today.
+  capacity:
+    storage: 50Gi
+
+  # A declaration of intent, not a safeguard: Kubernetes does not attach nfs:
+  # volumes, so it never enforces the access mode. What actually keeps this to
+  # one writer - which the Whoosh index needs - is strategy: Recreate in
+  # paperless.yaml. Same caveat as arr-stack/manifests/data-pvc.yaml.
+  accessModes:
+    - ReadWriteOnce
+
+  # Deleting the PVC must never delete the documents. Retain also means a
+  # rebuild leaves this PV Released and needing its claimRef cleared by hand -
+  # the correct trade in this direction.
+  persistentVolumeReclaimPolicy: Retain
+
+  volumeMode: Filesystem
+
+  # Empty string, not omitted: there is no default StorageClass in this cluster,
+  # and this says explicitly that no provisioner may touch this volume.
+  storageClassName: ""
+
+  # Pre-bound, so no other claim in any namespace can take it.
+  claimRef:
+    namespace: paperless
+    name: paperless-data
+
+  # hard: an NFS outage stalls Paperless until fedora-server is back, rather
+  # than handing it I/O errors in the middle of an OCR run. Same reasoning as
+  # jellyfin-media.
+  mountOptions:
+    - nfsvers=4.2
+    - hard
+    - noatime
+
+  nfs:
+    server: 192.168.1.10
+
+    # The export carries mp=/mnt/nas/core, so fedora-server does not export this
+    # while the core pool is unmounted - the NFS counterpart of
+    # hostPath.type: Directory. The mount then fails and the pod waits in
+    # ContainerCreating instead of booting onto an empty library.
+    #
+    # Deliberately outside /mnt/nas/core/k3s: that path belongs to
+    # local-path-provisioner, and exporting a pvc-<uuid> directory by NFS would
+    # break the moment the claim was ever recreated. This sits beside
+    # /mnt/nas/core/immich_library and /mnt/nas/core/SMB instead.
+    path: /mnt/nas/core/paperless

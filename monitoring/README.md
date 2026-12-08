@@ -45,9 +45,15 @@ indefinitely. Hence the rule:
 
 **On each node, free requestable memory and CPU must stay above the largest
 request of any RollingUpdate Deployment that can land there** — today
-Paperless's 640Mi on `fedora-server` and `authentik-server`'s 768Mi and 200m on
-`fedora-server-2`. A pinned Deployment's surge pod can only go to its own node.
+`authentik-server`'s 768Mi and 200m, on *both* nodes: it is unpinned, so it can
+surge onto either. A pinned Deployment's surge pod can only go to its own node.
 Recreate Deployments and StatefulSets replace in place and do not count.
+
+Paperless was named here as `fedora-server`'s constraint until it moved to NFS
+and `Recreate` ([paperless/README.md](../paperless/README.md#runs-on-either-node)).
+That was imprecise even then: `authentik-server` is unpinned, so its 768Mi
+already exceeded Paperless's 640Mi on this node. What the move actually bought
+is 640Mi of *free* requests on `fedora-server`, not a lower bar.
 
 The *Resources* dashboard computes this as *Memory rolling-update headroom* and
 *CPU rolling-update headroom*. When one goes red, its *by namespace* charts and

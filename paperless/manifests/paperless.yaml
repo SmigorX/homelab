@@ -6,6 +6,13 @@ metadata:
 spec:
   replicas: 1
 
+  # Load-bearing, not housekeeping. Kubernetes does not attach nfs: volumes, so
+  # the PV's ReadWriteOnce is never enforced; this is the only thing keeping one
+  # writer on the Whoosh index. With RollingUpdate and no node pin, the surge pod
+  # could land on the other node and write the same index over NFS in parallel.
+  strategy:
+    type: Recreate
+
   selector:
     matchLabels:
       app: paperless
@@ -16,9 +23,24 @@ spec:
         app: paperless
 
     spec:
-      # Pinned while local-path volumes live on one node; see README.md, "Storage".
-      nodeSelector:
-        kubernetes.io/hostname: fedora-server
+      # Not pinned. Every volume here is NFS (manifests/pv.yaml), and an nfs: PV
+      # carries no nodeAffinity, so nothing ties this pod to a node - the first
+      # workload in this repo that is genuinely free to schedule.
+      #
+      # A preference rather than nothing at all: fedora-server is the congested
+      # node this moved off, and a pod landing there would NFS-mount from the
+      # node it is running on, which can deadlock under memory pressure. So
+      # fedora-server-2 normally, and fedora-server only when node 2 is gone.
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: kubernetes.io/hostname
+                    operator: In
+                    values:
+                      - fedora-server-2
 
       enableServiceLinks: false
       containers:
@@ -83,6 +105,16 @@ spec:
 
             - name: PAPERLESS_TIME_ZONE
               value: Europe/Warsaw
+
+            # Consumer
+            #
+            # inotify does not cross an NFS client boundary: a file written to
+            # /mnt/nas/core/paperless/consume on fedora-server raises no event on
+            # the node running this pod. Nothing feeds that directory from
+            # outside today - samba exports only /mnt/nas/core/SMB - but silently
+            # dropped events are a bad thing to leave armed. Seconds.
+            - name: PAPERLESS_CONSUMER_POLLING
+              value: "10"
 
             # OCR
             - name: PAPERLESS_OCR_LANGUAGE
