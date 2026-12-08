@@ -60,10 +60,12 @@ directory. Do not put Argo CD sync waves between a PVC and its consumer:
 `WaitForFirstConsumer` deadlocks the sync (see
 [home-automation/README.md](home-automation/README.md)).
 
-Paperless is the one workload whose own data is on none of these classes: it is
-a static PV over NFS from this node, which is what lets its pod run on either
-node. Its PostgreSQL is still `local-path-core`. See
-[paperless/README.md](paperless/README.md#runs-on-either-node).
+Two workloads keep their own data off these classes, which is what lets their
+pods run on either node: [Paperless](paperless/README.md#runs-on-either-node) on
+a static PV over NFS from this node, and
+[OnlyOffice](onlyoffice-docs/README.md#storage) on `emptyDir`s, having turned
+out to have nothing worth persisting. Paperless's PostgreSQL is still
+`local-path-core`; OnlyOffice has no database at all.
 
 **Pinned to `fedora-server`, for now.** Every pod that mounts a
 `local-path-*` claim, and every chart value or CloudNativePG `Cluster` that
@@ -76,7 +78,7 @@ consumer of either class needs the same selector. Forgetting it does not go
 unnoticed: the provisioner's `nodePathMap` lists only `fedora-server`, so a
 claim whose pod lands anywhere else stays `Pending` with a provisioning error.
 The static `hostPath` PVs (arr-stack, Immich's library) and samba's `hostPath`
-mount have no `nodeAffinity` at all and rely on the same selector alone. Two
+mount have no `nodeAffinity` at all and rely on the same selector alone. Three
 workloads sit outside all of this. Jellyfin is on `fedora-server-2` for its
 iGPU, with media over NFS from this node; see
 [arr-stack/README.md](arr-stack/README.md#jellyfin-runs-on-fedora-server-2).
@@ -84,7 +86,11 @@ Paperless is on no node in particular: its whole volume is a static PV over NFS
 from this node, and an `nfs:` PV carries no `nodeAffinity`, so it merely
 *prefers* `fedora-server-2` and can fall back to this one. It is the first
 workload here to make good on the "for now" above; see
-[paperless/README.md](paperless/README.md#runs-on-either-node).
+[paperless/README.md](paperless/README.md#runs-on-either-node). OnlyOffice went
+further and dropped its claim altogether — three `emptyDir`s in place of a 10Gi
+PVC that measured 264Ki — so it has neither a volume to pin it nor a reason to
+prefer either node; see
+[onlyoffice-docs/README.md](onlyoffice-docs/README.md#storage).
 
 **HTTP** goes through Traefik at `<app>.k8s.internal.smigorx.eu` (a wildcard
 DNS record; Joplin alone is on `joplin.internal.smigorx.eu`), with a

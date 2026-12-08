@@ -24,14 +24,35 @@ pods afterwards.
 
 ## Storage
 
-`onlyoffice-data` is a single PVC, mounted with `subPath` for three of the
-directories the image declares as volumes:
+Three `emptyDir`s, one per directory the image declares as a volume, and no
+PersistentVolumeClaim at all. That is what lets this pod run on either node:
+the claim it used to have was `local-path-core`, which pinned it to
+`fedora-server` (see the root README, "Storage").
 
-- `/var/www/onlyoffice/Data` — instance certs/keys used to encrypt the cache;
-  must persist across restarts.
-- `/var/log/onlyoffice` — logs.
-- `/var/lib/onlyoffice/documentserver/App_Data/cache/files` — conversion
-  cache.
+| Mount | Holds | `sizeLimit` |
+| --- | --- | --- |
+| `/var/www/onlyoffice/Data` | a WOPI keypair and `ds_release_date`, regenerated on start | 64Mi |
+| `/var/log/onlyoffice` | logs, rotated in-container and also tailed to stdout by the entrypoint | 512Mi |
+| `/var/lib/onlyoffice/documentserver/App_Data/cache/files` | conversion cache for open sessions | 2Gi |
+
+Measured before the change, the 10Gi claim held **264Ki** across all three.
+
+An earlier version of this file said `Data` holds "keys used to encrypt the
+cache" and "must persist across restarts". What is in it is the WOPI keypair,
+and WOPI is not the protocol in use here — Nextcloud's connector calls the
+classic API with JWT (`JWT_IN_BODY`). Document Server regenerates the pair when
+it is missing, and a WOPI host would re-read the proof key from discovery
+anyway. `Data` and the cache are wiped together, so whatever relationship they
+have, the two can never end up out of step.
+
+The strongest argument that this image needs no persistence is that it already
+has almost none: everything under `/var/lib/onlyoffice/documentserver/App_Data`
+*except* `cache/files` sits on the container's own writable layer and has never
+survived a restart.
+
+`sizeLimit` on each because an `emptyDir` lands on the node's root filesystem
+rather than on the mirror — a runaway conversion cache should get this pod
+evicted, not fill the OS disk.
 
 Two of the image's volumes are intentionally **not** mounted here:
 

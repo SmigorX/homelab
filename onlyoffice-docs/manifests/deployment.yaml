@@ -7,6 +7,13 @@ metadata:
     app.kubernetes.io/name: onlyoffice-docs
 spec:
   replicas: 1
+
+  # Kept now that the volume that originally required it is gone. Two reasons
+  # it still earns its place: a 1Gi request is the largest in the cluster, so
+  # as a RollingUpdate it would become the binding constraint of the headroom
+  # rule in monitoring/README.md, above authentik-server's 768Mi; and a restart
+  # drops this pod's App_Data either way, so RollingUpdate would not buy a
+  # seamless handover - only a second 1Gi pod.
   strategy:
     type: Recreate
 
@@ -20,9 +27,13 @@ spec:
         app.kubernetes.io/name: onlyoffice-docs
 
     spec:
-      # Pinned while local-path volumes live on one node; see README.md, "Storage".
-      nodeSelector:
-        kubernetes.io/hostname: fedora-server
+      # No nodeSelector and no affinity: there are no volumes left here, so
+      # nothing ties this pod to a node and nothing gives it a reason to prefer
+      # one. Paperless carries a preference because landing on fedora-server
+      # would make it NFS-mount from the node it runs on; this has no such
+      # problem, so the scheduler's own least-allocated scoring is left to
+      # place it - which is also what keeps it balanced if fedora-server-2
+      # later becomes the busier node.
 
       terminationGracePeriodSeconds: 60
       containers:
@@ -78,19 +89,40 @@ spec:
             failureThreshold: 5
 
           volumeMounts:
-            - name: onlyoffice-data
+            - name: instance-data
               mountPath: /var/www/onlyoffice/Data
-              subPath: data
 
-            - name: onlyoffice-data
+            - name: logs
               mountPath: /var/log/onlyoffice
-              subPath: logs
 
-            - name: onlyoffice-data
+            - name: cache
               mountPath: /var/lib/onlyoffice/documentserver/App_Data/cache/files
-              subPath: cache
 
+      # All three were one local-path PVC, which is what pinned this pod to
+      # fedora-server. Measured, the claim held 264Ki: a WOPI keypair and a
+      # version marker, 220Ki of logs that the entrypoint also tails to stdout
+      # (so they are in VictoriaLogs anyway), and one conversion artefact. The
+      # rest of App_Data has always been on the container's own writable layer
+      # and has never survived a restart, which is the clearest evidence that
+      # this image does not need persistence. See README.md, "Storage".
+      #
+      # sizeLimit on each, because an emptyDir lands on the node's root
+      # filesystem rather than the mirror: a runaway conversion cache should
+      # get this pod evicted, not fill the OS disk. Same intent as
+      # retentionMaxDiskSpaceUsageBytes in monitoring/values.yaml.
       volumes:
-        - name: onlyoffice-data
-          persistentVolumeClaim:
-            claimName: onlyoffice-data
+        # WOPI keypair and ds_release_date, regenerated on start. Wiped together
+        # with the cache below, so the two can never go out of step.
+        - name: instance-data
+          emptyDir:
+            sizeLimit: 64Mi
+
+        # Rotated by logrotate inside the container; also on stdout.
+        - name: logs
+          emptyDir:
+            sizeLimit: 512Mi
+
+        # Grows with concurrent editing sessions, empties itself as they end.
+        - name: cache
+          emptyDir:
+            sizeLimit: 2Gi
