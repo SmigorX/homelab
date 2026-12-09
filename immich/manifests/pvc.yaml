@@ -16,8 +16,9 @@ spec:
       storage: 2Ti
 ---
 # CLIP and facial-recognition models. Regenerable - it is a cache - but a slow
-# and bandwidth-hungry one, so it goes on the bulk pool rather than staying the
-# chart's default emptyDir.
+# and bandwidth-hungry one, so it is kept rather than left as the chart's
+# default emptyDir. Bound to the static NFS PersistentVolume in pv.yaml, which
+# is what stops it pinning machine-learning to a node.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -26,7 +27,8 @@ metadata:
 spec:
   accessModes:
     - ReadWriteOnce
-  storageClassName: local-path-bulk
+  storageClassName: ""
+  volumeName: immich-ml-cache
   resources:
     requests:
       storage: 10Gi

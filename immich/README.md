@@ -38,17 +38,22 @@ recursive `chown` on `hostPath` volumes anyway — a relief on a library this
 size, but it also means `fsGroup` would fix nothing if the ownership were ever
 wrong.
 
-`immich-ml-cache` (10Gi, `local-path-bulk`) holds the CLIP and face-recognition
-models. It is a cache, but the chart's default is an `emptyDir`, which
-re-downloads roughly 2Gi of models on every restart. PostgreSQL uses
-`local-path-core`, 50Gi.
+`immich-ml-cache` holds the CLIP and face-recognition models, and is a **static
+PV over NFS** from `fedora-server` (`manifests/pv.yaml`), 1.6G in use. It is a
+cache, but the chart's default `emptyDir` re-downloads roughly 2Gi of models on
+every restart, so it is worth keeping — and serving it over NFS is what keeps
+machine-learning unpinned. The trade is that a model load now reads over the
+network from the same HDD it used to read locally; if that ever shows up in
+search latency, the alternative is the chart's `emptyDir` on
+`fedora-server-2`'s NVMe, paid for with a re-download per restart. PostgreSQL
+uses `local-path-core`, 50Gi.
 
-There is no `nodeAffinity` on the PV. What keeps the server on the node that
-holds the library is the `kubernetes.io/hostname: fedora-server` selector on
-the server's `controllers.main.pod` in `values.yaml`, and the same on
-machine-learning for its model cache (see the root README, "Storage"). Valkey
-has no volume and is not pinned. If the cluster ever grows for real,
-that deserves a hard look at whether a hostPath library belongs in it at all.
+There is no `nodeAffinity` on the library PV. What keeps the **server** on the
+node holding the library is the `kubernetes.io/hostname: fedora-server`
+selector on its `controllers.main.pod` in `values.yaml` — it is the only
+component here still pinned. machine-learning and Valkey both run on either
+node. If the cluster ever grows for real, that selector deserves a hard look at
+whether a `hostPath` library belongs in it at all.
 
 ## Secrets
 

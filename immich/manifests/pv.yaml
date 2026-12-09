@@ -41,3 +41,56 @@ spec:
     # makes the kubelet *create* this path, and Immich boots onto an empty
     # library. With it the pod stays in ContainerCreating and nothing is lost.
     type: Directory
+---
+# The CLIP and face-recognition model cache, over NFS from fedora-server.
+#
+# It was a local-path-bulk claim, which is what pinned machine-learning to that
+# node. The cache is regenerable - the chart's own default is an emptyDir - so
+# the reason to keep it at all is that re-downloading ~2Gi of models on every
+# restart is slow, and the reason to serve it over NFS rather than from the
+# node's own disk is that it then pins nothing.
+#
+# The trade this makes: a model load now reads over the network from the same
+# HDD it used to read locally. If that ever shows up in search latency, the
+# alternative is the chart's emptyDir on fedora-server-2's NVMe, paid for with
+# a re-download per restart.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: immich-ml-cache
+spec:
+  # Nominal: NFS enforces no quota. 1.6G in use when this was migrated.
+  capacity:
+    storage: 10Gi
+
+  # Declaration of intent only - Kubernetes does not attach nfs: volumes, so it
+  # never enforces the mode. strategy: Recreate on the shared controller in
+  # values.yaml is what keeps this to one writer.
+  accessModes:
+    - ReadWriteOnce
+
+  persistentVolumeReclaimPolicy: Retain
+  volumeMode: Filesystem
+  storageClassName: ""
+
+  claimRef:
+    namespace: immich
+    name: immich-ml-cache
+
+  # hard, as everywhere else here: an NFS outage should stall a model load
+  # until fedora-server is back, not fail it halfway and leave a torn file in
+  # the cache.
+  mountOptions:
+    - nfsvers=4.2
+    - hard
+    - noatime
+
+  nfs:
+    server: 192.168.1.10
+
+    # Outside /mnt/nas/bulk/k3s, which belongs to local-path-provisioner, for
+    # the same reason as paperless: a pvc-<uuid> path breaks the moment the
+    # claim is recreated. The export carries mp=/mnt/nas/bulk, so this is not
+    # exported while the bulk pool is unmounted - the NFS counterpart of
+    # hostPath.type: Directory.
+    path: /mnt/nas/bulk/immich_ml_cache

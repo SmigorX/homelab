@@ -14,9 +14,10 @@ controllers:
     # briefly run two Immich servers against one library and one database.
     strategy: Recreate
 
-    # No nodeSelector here, where every component would inherit it: only the
-    # server and machine-learning have volumes on fedora-server, so each pins
-    # itself below, and Valkey (an emptyDir queue) runs on either node.
+    # No nodeSelector here, where every component would inherit it. Only the
+    # server still needs one - its library is a hostPath - so it pins itself
+    # below. machine-learning's cache moved to NFS and Valkey is an emptyDir
+    # queue, so both run on either node.
 
     containers:
       main:
@@ -106,12 +107,10 @@ server:
 machine-learning:
   controllers:
     main:
-      # Pinned while local-path volumes live on one node; see README.md, "Storage".
-      # Its model cache is the local-path-bulk claim immich-ml-cache.
-      pod:
-        nodeSelector:
-          kubernetes.io/hostname: fedora-server
-
+      # Not pinned: its model cache is immich-ml-cache, a static NFS PV
+      # (manifests/pv.yaml), and an nfs: PV carries no nodeAffinity. Nothing
+      # else here touches a node-local path - the library is the server's, not
+      # this component's.
       containers:
         main:
           # Models are loaded on demand and unloaded when idle, so this sits
@@ -128,6 +127,7 @@ machine-learning:
   persistence:
     cache:
       # The chart defaults to emptyDir, which re-downloads ~2Gi of CLIP and
-      # face-recognition models on every restart.
+      # face-recognition models on every restart. Over NFS, so keeping the
+      # cache does not cost a node pin; see manifests/pv.yaml.
       type: persistentVolumeClaim
       existingClaim: immich-ml-cache

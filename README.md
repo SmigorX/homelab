@@ -60,12 +60,13 @@ directory. Do not put Argo CD sync waves between a PVC and its consumer:
 `WaitForFirstConsumer` deadlocks the sync (see
 [home-automation/README.md](home-automation/README.md)).
 
-Two workloads keep their own data off these classes, which is what lets their
-pods run on either node: [Paperless](paperless/README.md#runs-on-either-node) on
-a static PV over NFS from this node, and
-[OnlyOffice](onlyoffice-docs/README.md#storage) on `emptyDir`s, having turned
-out to have nothing worth persisting. Paperless's PostgreSQL is still
-`local-path-core`; OnlyOffice has no database at all.
+Some workloads keep their own data off these classes, which is what lets their
+pods run on either node: [Paperless](paperless/README.md#runs-on-either-node)
+and Immich's [machine-learning](immich/README.md#storage) cache on static PVs
+over NFS from this node, [OnlyOffice](onlyoffice-docs/README.md#storage) on
+`emptyDir`s, and Yamtrack's [Redis](yamtrack/README.md#storage) on nothing at
+all — its claim turned out to hold a cache that expires by itself. The
+databases behind them are still `local-path-core`, and still pinned here.
 
 **Pinned to `fedora-server`, for now.** Every pod that mounts a
 `local-path-*` claim, and every chart value or CloudNativePG `Cluster` that
@@ -78,8 +79,8 @@ consumer of either class needs the same selector. Forgetting it does not go
 unnoticed: the provisioner's `nodePathMap` lists only `fedora-server`, so a
 claim whose pod lands anywhere else stays `Pending` with a provisioning error.
 The static `hostPath` PVs (arr-stack, Immich's library) and samba's `hostPath`
-mount have no `nodeAffinity` at all and rely on the same selector alone. Three
-workloads sit outside all of this. Jellyfin is on `fedora-server-2` for its
+mount have no `nodeAffinity` at all and rely on the same selector alone.
+Several workloads now sit outside all of this. Jellyfin is on `fedora-server-2` for its
 iGPU, with media over NFS from this node; see
 [arr-stack/README.md](arr-stack/README.md#jellyfin-runs-on-fedora-server-2).
 Paperless is on no node in particular: its whole volume is a static PV over NFS
