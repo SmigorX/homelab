@@ -52,5 +52,28 @@ off at the server (`--save "" --appendonly no`) rather than pointed at an
 `emptyDir`, since an `emptyDir` dies with the pod anyway and this way a cache
 never touches the node's disk. The redis pod is therefore not pinned to a node.
 
+### A redis restart breaks search until Yamtrack is restarted too
+
+Searching returns **HTTP 500** with `redis.exceptions.NoScriptError: No matching
+script. Please use EVAL.` whenever redis has restarted since Yamtrack started.
+The fix is one command:
+
+    kubectl --context default -n yamtrack rollout restart deploy/yamtrack
+
+Yamtrack rate-limits its calls out to TMDB with `pyrate_limiter`, whose redis
+bucket does `SCRIPT LOAD` once, keeps the returned SHA in process memory, and
+calls `EVALSHA` from then on. Redis keeps its script cache **in memory only** —
+neither RDB nor AOF persists it — so a redis restart empties it while the
+application goes on sending a SHA that no longer resolves, and the library does
+not reload the script when that fails.
+
+So this is not caused by persistence being off; it would happen the same way
+with an AOF. What changed is the exposure: redis used to be pinned beside the
+app on `fedora-server`, where a node reboot restarted both and the app
+reloaded its script on the way back up. Unpinned, redis can restart on its own
+on the other node and leave the app holding a stale SHA. The trade was accepted
+for 64Mi of requests on the busier node, with the symptom and the one-line cure
+written down here rather than rediscovered from a 500.
+
 The image is `ghcr.io/fuzzygrim/yamtrack:latest`, so a pod restart can pull a
 newer release.
