@@ -39,8 +39,18 @@ Authentik identity under **Settings → Accounts**.
 
 ## Storage
 
-`yamtrack-data` (5Gi) holds the SQLite database with everything tracked;
-`yamtrack-redis-data` (1Gi) only the task queue. Both are `local-path-core`.
+`yamtrack-data` (5Gi), `local-path-core`, holds the SQLite database with
+everything tracked. That claim is why the app pod carries
+`nodeSelector: kubernetes.io/hostname: fedora-server`.
+
+Redis has no claim and no volume. It had a 1Gi `local-path-core` one, described
+here as holding "the task queue"; inspected before it was dropped, it held 488
+keys of which **486 carried a TTL** averaging about five hours, so it was
+overwhelmingly a cache. The two keys without a TTL look like kombu bindings, so
+what a restart can actually lose is an import that is in flight. Persistence is
+off at the server (`--save "" --appendonly no`) rather than pointed at an
+`emptyDir`, since an `emptyDir` dies with the pod anyway and this way a cache
+never touches the node's disk. The redis pod is therefore not pinned to a node.
 
 The image is `ghcr.io/fuzzygrim/yamtrack:latest`, so a pod restart can pull a
 newer release.

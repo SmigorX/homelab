@@ -17,14 +17,21 @@ spec:
       labels:
         app.kubernetes.io/name: yamtrack-redis
     spec:
-      # Pinned while local-path volumes live on one node; see README.md, "Storage".
-      nodeSelector:
-        kubernetes.io/hostname: fedora-server
+      # Not pinned: there is no volume left to pin it. Measured before the
+      # claim was dropped, this held 488 keys of which 486 carried a TTL
+      # averaging about five hours - a cache. The two without one look like
+      # kombu bindings, so a restart can abort an import that is in flight,
+      # which is the same exposure immich-valkey already accepts.
       containers:
         - name: redis
           image: redis:7.2-alpine
           imagePullPolicy: IfNotPresent
-          args: ["redis-server", "--appendonly", "yes"]
+          # Persistence off entirely, not merely moved to an emptyDir: an
+          # emptyDir dies with the pod, so an AOF in one would only survive a
+          # container restart, and every key here either expires on its own or
+          # is a queue binding. This also stops a cache writing to the node's
+          # disk at all. Same reasoning as immich-valkey in immich/values.yaml.
+          args: ["redis-server", "--save", "", "--appendonly", "no"]
           ports:
             - name: redis
               containerPort: 6379
@@ -44,13 +51,6 @@ spec:
               memory: 64Mi
             limits:
               memory: 256Mi
-          volumeMounts:
-            - name: data
-              mountPath: /data
-      volumes:
-        - name: data
-          persistentVolumeClaim:
-            claimName: yamtrack-redis-data
 ---
 apiVersion: v1
 kind: Service
